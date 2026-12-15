@@ -1,0 +1,255 @@
+import type { Payload } from 'payload'
+
+import config from '@payload-config'
+import fs from 'fs/promises'
+import path from 'path'
+import { createPayloadRequest, getPayload } from 'payload'
+import sharp from 'sharp'
+import { fileURLToPath } from 'url'
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+
+const api = vi.hoisted(() => ({
+  calls: [] as { filename: string; options: unknown; size: number }[],
+  mode: 'half' as 'fail' | 'half' | 'same',
+}))
+
+// The API is replaced by one that returns the first half of every file.
+vi.mock('@compressor-app/sdk', () => ({
+  Compressor: class {
+    account = {
+      get: () =>
+        Promise.resolve({
+          account: { max_file_size: null },
+          key: { name: 'test', prefix: 'abcd1234' },
+          quota: { limit: 1000, remaining: 400, resets_at: null, used: 600 },
+        }),
+    }
+
+    upload(buffer: Buffer, options: unknown, request: { filename: string }) {
+      api.calls.push({ filename: request.filename, options, size: buffer.length })
+
+      if (api.mode === 'fail') {
+        return Promise.reject(new Error('Your quota is used up.'))
+      }
+
+      const result = api.mode === 'half' ? buffer.subarray(0, Math.floor(buffer.length / 2)) : buffer
+
+      return Promise.resolve({
+        output: { size: result.length },
+        toBuffer: () => Promise.resolve(Buffer.from(result)),
+      })
+    }
+  },
+}))
+
+const dirname = path.dirname(fileURLToPath(import.meta.url))
+const mediaDir = path.resolve(dirname, 'media-test')
+
+let payload: Payload
+let png: Buffer
+
+const upload = (name: string, data: Buffer, mimetype: string, context = {}) =>
+  payload.create({
+    collection: 'media',
+    context,
+    data: {},
+    file: { name, data, mimetype, size: data.length },
+  })
+
+const post = async (route: string, body: unknown, user = true) => {
+  const request = new Request(`http://localhost:3000/api${route}`, {
+    body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+  })
+
+  const req = await createPayloadRequest({ config, request })
+
+  if (user) {
+    const { docs } = await payload.find({ collection: 'users', limit: 1 })
+
+    req.user = { ...docs[0], collection: 'users' } as typeof req.user
+  }
+
+  const endpoint = payload.config.endpoints.find((item) => item.path === route)
+
+  return endpoint!.handler(req)
+}
+
+beforeAll(async () => {
+  process.env.COMPRESSOR_API_KEY = 'test-key'
+
+  await fs.rm(path.resolve(dirname, 'test.db'), { force: true })
+  await fs.rm(mediaDir, { force: true, recursive: true })
+
+  payload = await getPayload({ config })
+
+  // Noise, so that the PNG and its sizes are large enough to halve.
+  const pixels = Buffer.alloc(900 * 700 * 3)
+
+  for (let index = 0; index < pixels.length; index++) {
+    pixels[index] = (index * 7919) % 251
+  }
+
+  png = await sharp(pixels, { raw: { channels: 3, height: 700, width: 900 } })
+    .png()
+    .toBuffer()
+})
+
+beforeEach(() => {
+  api.calls.length = 0
+  api.mode = 'half'
+})
+
+afterAll(async () => {
+  await payload.destroy()
+})
+
+describe('uploads', () => {
+  test('the file and its image sizes are compressed and stored', async () => {
+    const doc = await upload('photo.png', png, 'image/png')
+
+    expect(doc.compressor?.status).toBe('compressed')
+    expect(doc.compressor?.files).toBe(3)
+    expect(doc.compressor?.originalSize).toBe(png.length)
+    expect(doc.filesize).toBe(Math.floor(png.length / 2))
+    expect(doc.compressor?.savedPercent).toBeGreaterThan(49)
+
+    const stored = await fs.readFile(path.join(mediaDir, doc.filename!))
+
+    expect(stored.length).toBe(doc.filesize)
+    expect(stored.equals(png.subarray(0, stored.length))).toBe(true)
+
+    for (const name of ['thumbnail', 'card'] as const) {
+      const size = doc.sizes![name]!
+      const file = await fs.stat(path.join(mediaDir, size.filename!))
+
+      expect(file.size).toBe(size.filesize)
+    }
+
+    expect(api.calls.map((call) => call.options)).toEqual(
+      Array.from({ length: 3 }, () => ({ image: { compression: 'high' } })),
+    )
+  })
+
+  test('a failure keeps the original file and records the reason', async () => {
+    api.mode = 'fail'
+
+    const doc = await upload('failed.png', png, 'image/png')
+
+    expect(doc.compressor?.status).toBe('failed')
+    expect(doc.compressor?.error).toBe('Your quota is used up.')
+    expect(doc.filesize).toBe(png.length)
+    expect((await fs.stat(path.join(mediaDir, doc.filename!))).size).toBe(png.length)
+  })
+
+  test('a file that cannot be made smaller is left alone', async () => {
+    api.mode = 'same'
+
+    const doc = await upload('same.png', png, 'image/png')
+
+    expect(doc.compressor?.status).toBe('unchanged')
+    expect(doc.compressor?.savedBytes).toBe(0)
+    expect(doc.filesize).toBe(png.length)
+  })
+
+  test('video is skipped by default, and other files are never sent', async () => {
+    const video = await upload('clip.mp4', Buffer.alloc(2048, 1), 'video/mp4')
+    const text = await upload('notes.txt', Buffer.from('hello'), 'text/plain')
+
+    expect(video.compressor?.status).toBe('skipped')
+    expect(text.compressor?.status).toBe('skipped')
+    expect(api.calls).toHaveLength(0)
+  })
+
+  test('a change without a new file leaves the result as it is', async () => {
+    const doc = await upload('edit.png', png, 'image/png')
+    const edited = await payload.update({ id: doc.id, collection: 'media', data: { alt: 'A' } })
+
+    expect(edited.compressor?.status).toBe('compressed')
+    expect(edited.compressor?.savedBytes).toBe(doc.compressor?.savedBytes)
+    expect(api.calls).toHaveLength(3)
+  })
+
+  test('collections that were not chosen get no fields and no hook', async () => {
+    const doc = await payload.create({
+      collection: 'documents',
+      data: {},
+      file: { name: 'plain.png', data: png, mimetype: 'image/png', size: png.length },
+    })
+
+    expect('compressor' in doc).toBe(false)
+    expect(api.calls).toHaveLength(0)
+  })
+})
+
+describe('endpoints', () => {
+  test('they need a logged-in user', async () => {
+    const response = await post('/compressor/compress-pending', {}, false)
+
+    expect(response.status).toBe(401)
+  })
+
+  test('existing files are compressed in batches until none is left', async () => {
+    await payload.delete({ collection: 'media', where: { id: { exists: true } } })
+
+    for (const name of ['one.png', 'two.png', 'three.png']) {
+      await upload(name, png, 'image/png', { compressorSkip: true })
+    }
+
+    const first = await (await post('/compressor/compress-pending', { limit: 2 })).json()
+
+    expect(first).toMatchObject({ failed: 0, processed: 2, remaining: 1 })
+    expect(first.savedBytes).toBeGreaterThan(0)
+
+    const second = await (await post('/compressor/compress-pending', { limit: 2 })).json()
+
+    expect(second).toMatchObject({ processed: 1, remaining: 0 })
+
+    const { docs } = await payload.find({ collection: 'media' })
+
+    expect(docs.map((doc) => doc.compressor?.status)).toEqual([
+      'compressed',
+      'compressed',
+      'compressed',
+    ])
+    expect(docs.map((doc) => doc.filename).sort()).toEqual(['one.png', 'three.png', 'two.png'])
+  })
+
+  test('one document can be compressed, video included', async () => {
+    const doc = await upload('later.mp4', Buffer.alloc(4096, 1), 'video/mp4')
+
+    expect(doc.compressor?.status).toBe('skipped')
+
+    const response = await post('/compressor/compress', { id: doc.id, collection: 'media' })
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.compressor.status).toBe('compressed')
+    expect(api.calls[0]?.options).toEqual({ video: { compression: 'high' } })
+    expect((await fs.stat(path.join(mediaDir, 'later.mp4'))).size).toBe(2048)
+  })
+
+  test('a collection that is not compressed is refused', async () => {
+    const response = await post('/compressor/compress', { id: 1, collection: 'documents' })
+
+    expect(response.status).toBe(400)
+  })
+
+  test('the overview counts files and savings', async () => {
+    const request = new Request('http://localhost:3000/api/compressor/overview')
+    const req = await createPayloadRequest({ config, request })
+    const { docs } = await payload.find({ collection: 'users', limit: 1 })
+
+    req.user = { ...docs[0], collection: 'users' } as typeof req.user
+
+    const endpoint = payload.config.endpoints.find((item) => item.path === '/compressor/overview')
+    const body = await (await endpoint!.handler(req)).json()
+
+    expect(body.account.key.name).toBe('test')
+    expect(body.collections).toHaveLength(1)
+    expect(body.collections[0]).toMatchObject({ slug: 'media', pending: 0, total: 4 })
+    expect(body.collections[0].counts.compressed).toBe(4)
+    expect(body.collections[0].savedBytes).toBeGreaterThan(0)
+  })
+})

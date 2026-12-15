@@ -1,0 +1,65 @@
+import type { PayloadRequest } from 'payload'
+
+import type { CompressorData } from '../types.js'
+
+import { CONTEXT_FORCE } from '../types.js'
+import { readStored } from './stored.js'
+
+type UploadDoc = {
+  compressor?: CompressorData | null
+  filename?: null | string
+  mimeType?: null | string
+  url?: null | string
+}
+
+/**
+ * Compresses a file that is already stored: the file is given to Payload
+ * again, so the upload hook compresses it and its image sizes are rebuilt.
+ */
+export const processDocument = async ({
+  id,
+  slug,
+  mode,
+  req,
+}: {
+  id: number | string
+  mode: 'all' | 'pending'
+  req: PayloadRequest
+  slug: string
+}): Promise<CompressorData> => {
+  const { payload } = req
+  const collection = payload.collections[slug]?.config
+
+  if (!collection) {
+    throw new Error(`Unknown collection "${slug}".`)
+  }
+
+  const doc = (await payload.findByID({
+    id,
+    collection: slug,
+    depth: 0,
+    overrideAccess: false,
+    user: req.user,
+  })) as UploadDoc
+
+  const data = await readStored({ collection, doc, req })
+
+  const updated = (await payload.update({
+    id,
+    collection: slug,
+    context: { [CONTEXT_FORCE]: mode },
+    data: {},
+    depth: 0,
+    file: {
+      name: doc.filename as string,
+      data,
+      mimetype: doc.mimeType || 'application/octet-stream',
+      size: data.length,
+    },
+    overrideAccess: false,
+    overwriteExistingFiles: true,
+    user: req.user,
+  })) as UploadDoc
+
+  return updated.compressor ?? {}
+}
