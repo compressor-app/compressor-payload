@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/compressor-app/compressor-payload/compare/v0.1.0...v0.1.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* the timeout limits the whole wait for a file, including retries ([b939d08](https://github.com/compressor-app/compressor-payload/commit/b939d08cc335852be32283232b6904e35c8e1b9d))
+
 ## 0.1.0 (2026-12-15)
 
 
