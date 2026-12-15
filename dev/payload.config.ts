@@ -1,5 +1,6 @@
 import { compressor } from '@compressor-app/payload-plugin'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
+import { cloudStoragePlugin } from '@payloadcms/plugin-cloud-storage'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import path from 'path'
 import { buildConfig } from 'payload'
@@ -7,6 +8,7 @@ import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 
 import { devUser } from './helpers/credentials.js'
+import { memoryStorage } from './helpers/memoryStorage.js'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -48,6 +50,13 @@ export default buildConfig({
         staticDir: path.resolve(dirname, test ? 'media-test-documents' : 'media-documents'),
       },
     },
+    // Two collections on a storage adapter: its plugin runs before the
+    // compressor plugin for the first, and after it for the second.
+    ...['remote-before', 'remote-after'].map((slug) => ({
+      slug,
+      fields: [],
+      upload: { imageSizes: [{ name: 'thumbnail', width: 320 }] },
+    })),
   ],
   db: sqliteAdapter({
     client: { url: `file:${path.resolve(dirname, test ? 'test.db' : 'dev.db')}` },
@@ -60,7 +69,14 @@ export default buildConfig({
       await payload.create({ collection: 'users', data: devUser })
     }
   },
-  plugins: [compressor({ collections: { media: true }, video: false })],
+  plugins: [
+    cloudStoragePlugin({ collections: { 'remote-before': { adapter: memoryStorage } } }),
+    compressor({
+      collections: { media: true, 'remote-after': true, 'remote-before': true },
+      video: false,
+    }),
+    cloudStoragePlugin({ collections: { 'remote-after': { adapter: memoryStorage } } }),
+  ],
   secret: process.env.PAYLOAD_SECRET || 'test-secret_key',
   sharp,
   typescript: {

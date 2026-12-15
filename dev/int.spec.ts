@@ -8,6 +8,8 @@ import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { bucket } from './helpers/memoryStorage.js'
+
 const api = vi.hoisted(() => ({
   calls: [] as { filename: string; options: unknown; size: number }[],
   mode: 'half' as 'fail' | 'half' | 'same',
@@ -183,6 +185,48 @@ describe('uploads', () => {
   })
 })
 
+describe.each(['remote-before', 'remote-after'] as const)('storage adapter: %s', (collection) => {
+  const create = (name: string, context = {}) =>
+    payload.create({
+      collection,
+      context,
+      data: {},
+      file: { name, data: png, mimetype: 'image/png', size: png.length },
+    })
+
+  test('the adapter receives the compressed file and image size', async () => {
+    const doc = await create(`${collection}.png`)
+    const size = doc.sizes!.thumbnail!
+
+    expect(doc.compressor?.status).toBe('compressed')
+    expect(doc.compressor?.files).toBe(2)
+    expect(doc.filesize).toBe(Math.floor(png.length / 2))
+    expect(bucket.get(doc.filename)?.length).toBe(doc.filesize)
+    expect(bucket.get(size.filename)?.length).toBe(size.filesize)
+  })
+
+  test('an existing file is read from the adapter, compressed and replaced', async () => {
+    const doc = await create(`${collection}-old.png`, { compressorSkip: true })
+
+    expect(bucket.get(doc.filename)?.length).toBe(png.length)
+
+    const response = await post('/compressor/compress', { id: doc.id, collection })
+    const body = await response.json()
+
+    expect(body.error).toBeUndefined()
+    expect(body.compressor.status).toBe('compressed')
+
+    const updated = await payload.findByID({ id: doc.id, collection })
+
+    expect(updated.filename).toBe(doc.filename)
+    expect(updated.filesize).toBe(Math.floor(png.length / 2))
+    expect(bucket.get(doc.filename)?.length).toBe(updated.filesize)
+    expect(bucket.get(updated.sizes!.thumbnail!.filename)?.length).toBe(
+      updated.sizes!.thumbnail!.filesize,
+    )
+  })
+})
+
 describe('endpoints', () => {
   test('they need a logged-in user', async () => {
     const response = await post('/compressor/compress-pending', {}, false)
@@ -247,9 +291,11 @@ describe('endpoints', () => {
     const body = await (await endpoint!.handler(req)).json()
 
     expect(body.account.key.name).toBe('test')
-    expect(body.collections).toHaveLength(1)
-    expect(body.collections[0]).toMatchObject({ slug: 'media', pending: 0, total: 4 })
-    expect(body.collections[0].counts.compressed).toBe(4)
-    expect(body.collections[0].savedBytes).toBeGreaterThan(0)
+    const media = body.collections.find((item: { slug: string }) => item.slug === 'media')
+
+    expect(body.collections).toHaveLength(3)
+    expect(media).toMatchObject({ pending: 0, total: 4 })
+    expect(media.counts.compressed).toBe(4)
+    expect(media.savedBytes).toBeGreaterThan(0)
   })
 })

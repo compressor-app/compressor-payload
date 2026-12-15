@@ -8,7 +8,9 @@ import { readStored } from './stored.js'
 type UploadDoc = {
   compressor?: CompressorData | null
   filename?: null | string
+  id: number | string
   mimeType?: null | string
+  prefix?: null | string
   url?: null | string
 }
 
