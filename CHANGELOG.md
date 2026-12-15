@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/compressor-app/compressor-payload/compare/v0.1.1...v0.1.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* compressing existing files stops when the quota runs out and leaves the remaining files for later ([79b60e8](https://github.com/compressor-app/compressor-payload/commit/79b60e81909e57db846e1a28a2e8a21fcbc64b5f))
+
 ## [0.1.1](https://github.com/compressor-app/compressor-payload/compare/v0.1.0...v0.1.1) (2026-12-15)
 
 
