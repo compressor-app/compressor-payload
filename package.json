@@ -1,6 +1,6 @@
 {
   "name": "@compressor-app/payload-plugin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Payload CMS plugin for Compressor: compresses uploaded images, video, audio and PDFs, and every generated image size",
   "keywords": [
     "payload",
