@@ -13,6 +13,8 @@ import { bucket } from './helpers/memoryStorage.js'
 
 const api = vi.hoisted(() => ({
   calls: [] as { filename: string; options: unknown; size: number }[],
+  /** How many more calls the quota allows. */
+  left: Infinity,
   mode: 'half' as 'fail' | 'half' | 'same',
 }))
 
@@ -33,6 +35,10 @@ vi.mock('@compressor-app/sdk', () => ({
 
       if (api.mode === 'fail') {
         return Promise.reject(new Error('Your quota is used up.'))
+      }
+
+      if (api.left-- <= 0) {
+        return Promise.reject(Object.assign(new Error('Your quota is used up.'), { status: 402 }))
       }
 
       const result = api.mode === 'half' ? buffer.subarray(0, Math.floor(buffer.length / 2)) : buffer
@@ -101,6 +107,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   api.calls.length = 0
+  api.left = Infinity
   api.mode = 'half'
 })
 
@@ -301,6 +308,83 @@ describe('endpoints', () => {
       'compressed',
     ])
     expect(docs.map((doc) => doc.filename).sort()).toEqual(['one.png', 'three.png', 'two.png'])
+  })
+
+  // In the local folder and in a storage adapter: the stored file must survive.
+  test.each(['media', 'remote-before'] as const)(
+    'it stops when the quota runs out and leaves the files that are left: %s',
+    async (collection) => {
+      for (const slug of ['media', 'remote-before', 'remote-after'] as const) {
+        await payload.delete({ collection: slug, where: { id: { exists: true } } })
+      }
+
+      for (const name of ['q1.png', 'q2.png', 'q3.png']) {
+        await payload.create({
+          collection,
+          context: { compressorSkip: true },
+          data: {},
+          file: { name, data: png, mimetype: 'image/png', size: png.length },
+        })
+      }
+
+      const stored = (name: string) =>
+        collection === 'media' ? fs.readFile(path.join(mediaDir, name)) : bucket.get(name)!
+
+      // Enough for the first file with its image sizes.
+      api.left = collection === 'media' ? 3 : 2
+
+      const first = await (await post('/compressor/compress-pending', { limit: 10 })).json()
+
+      expect(first).toMatchObject({
+        failed: 0,
+        processed: 1,
+        remaining: 2,
+        stopped: 'Your quota is used up.',
+      })
+      // One refused call, not one for every file.
+      expect(api.calls).toHaveLength(collection === 'media' ? 4 : 3)
+
+      const { docs } = await payload.find({ collection, where: { 'compressor.status': { exists: false } } })
+
+      expect(docs).toHaveLength(2)
+
+      for (const doc of docs) {
+        expect(doc.compressor?.error ?? null).toBeNull()
+        expect(doc.filesize).toBe(png.length)
+        expect((await stored(doc.filename!)).equals(png)).toBe(true)
+        expect((await stored(doc.sizes!.thumbnail!.filename!)).length).toBe(
+          doc.sizes!.thumbnail!.filesize,
+        )
+      }
+
+      api.left = Infinity
+
+      const second = await (await post('/compressor/compress-pending', { limit: 10 })).json()
+
+      expect(second).toMatchObject({ failed: 0, processed: 2, remaining: 0, stopped: null })
+    },
+  )
+
+  test('other errors are recorded, and the run goes on', async () => {
+    await payload.delete({ collection: 'media', where: { id: { exists: true } } })
+    await upload('bad1.png', png, 'image/png', { compressorSkip: true })
+    await upload('bad2.png', png, 'image/png', { compressorSkip: true })
+    api.mode = 'fail'
+
+    const body = await (await post('/compressor/compress-pending', { limit: 10 })).json()
+
+    expect(body).toMatchObject({ remaining: 0, stopped: null })
+
+    const { docs } = await payload.find({ collection: 'media' })
+
+    expect(docs.map((doc) => doc.compressor?.status)).toEqual(['failed', 'failed'])
+    await payload.delete({ collection: 'media', where: { id: { exists: true } } })
+
+    api.mode = 'half'
+    for (const name of ['a.png', 'b.png', 'c.png']) {
+      await upload(name, png, 'image/png')
+    }
+    api.calls.length = 0
   })
 
   test('one document can be compressed, video included', async () => {

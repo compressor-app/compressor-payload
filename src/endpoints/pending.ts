@@ -1,6 +1,6 @@
 import type { PayloadHandler, Where } from 'payload'
 
-import type { ResolvedOptions } from '../types.js'
+import type { BulkRun, ResolvedOptions } from '../types.js'
 
 import { getClient, messageOf } from '../core/client.js'
 import { processDocument } from '../core/process.js'
@@ -14,7 +14,8 @@ type Body = { limit?: unknown }
 /**
  * POST /api/compressor/compress-pending: compresses the next few files that
  * were never processed, and says how many are left. The admin panel calls it
- * until nothing is left, so no job runner is needed.
+ * until nothing is left, so no job runner is needed. When the account is the
+ * problem (no quota left, for example), it stops and `stopped` says why.
  */
 export const pendingEndpoint =
   (options: ResolvedOptions): PayloadHandler =>
@@ -42,6 +43,7 @@ export const pendingEndpoint =
     let savedBytes = 0
     let remaining = 0
     let lastError: null | string = null
+    const bulk: BulkRun = { stopped: null }
 
     for (const slug of options.collections) {
       const collection = slug
@@ -60,8 +62,17 @@ export const pendingEndpoint =
       let handled = 0
 
       for (const doc of room > 0 ? docs : []) {
+        if (bulk.stopped) {
+          break
+        }
+
         try {
-          const result = await processDocument({ id: doc.id, slug, mode: 'pending', req })
+          const result = await processDocument({ id: doc.id, slug, bulk, mode: 'pending', req })
+
+          // Not handled: the file is still waiting to be compressed.
+          if (bulk.stopped && !result.status) {
+            break
+          }
 
           // A document without a status would be found again and again.
           if (!result.status) {
@@ -91,5 +102,5 @@ export const pendingEndpoint =
       remaining += totalDocs - handled
     }
 
-    return Response.json({ failed, lastError, processed, remaining, savedBytes })
+    return Response.json({ failed, lastError, processed, remaining, savedBytes, stopped: bulk.stopped })
   }

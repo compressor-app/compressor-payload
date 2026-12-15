@@ -1,8 +1,8 @@
 import type { PayloadRequest } from 'payload'
 
-import type { CompressorData } from '../types.js'
+import type { BulkRun, CompressorData } from '../types.js'
 
-import { CONTEXT_FORCE } from '../types.js'
+import { CONTEXT_BULK, CONTEXT_FORCE } from '../types.js'
 import { readStored } from './stored.js'
 
 type UploadDoc = {
@@ -17,13 +17,16 @@ type UploadDoc = {
 /**
  * Compresses a file that is already stored: the file is given to Payload
  * again, so the upload hook compresses it and its image sizes are rebuilt.
+ * With `bulk`, a problem with the account is reported there and not recorded.
  */
 export const processDocument = async ({
   id,
   slug,
+  bulk,
   mode,
   req,
 }: {
+  bulk?: BulkRun
   id: number | string
   mode: 'all' | 'pending'
   req: PayloadRequest
@@ -49,7 +52,7 @@ export const processDocument = async ({
   const updated = (await payload.update({
     id,
     collection: slug,
-    context: { [CONTEXT_FORCE]: mode },
+    context: { [CONTEXT_FORCE]: mode, ...(bulk ? { [CONTEXT_BULK]: bulk } : {}) },
     data: {},
     depth: 0,
     file: {

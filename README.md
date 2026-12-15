@@ -119,7 +119,7 @@ The list of an upload collection has a **Compression** column: the saving, or "N
 
 - what compression saved in total, how many files are compressed, what is left of your quota, and the API key in use,
 - for every collection how many files are compressed, already optimal, skipped, failed or not compressed yet,
-- **Compress existing files**, which compresses the files that were uploaded before the plugin, a few at a time, with a progress bar. Keep the page open while it runs. You can stop it and continue later.
+- **Compress existing files**, which compresses the files that were uploaded before the plugin, a few at a time, with a progress bar. Keep the page open while it runs. You can stop it and continue later. If your quota runs out it stops, and the files that are left stay "Not compressed".
 
 ## What is stored
 

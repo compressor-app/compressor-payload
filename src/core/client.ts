@@ -23,6 +23,13 @@ export const getClient = (options: ResolvedOptions): Compressor | null => {
   return client
 }
 
+/**
+ * Whether the API refused because of the account (the key, the quota, the rate
+ * limit) or is unavailable: the next file would fail for the same reason.
+ */
+export const isAccountError = (error: unknown): boolean =>
+  [401, 402, 403, 429, 503].includes((error as { status?: number } | null)?.status ?? 0)
+
 /** A short message for the admin panel from whatever was thrown. */
 export const messageOf = (error: unknown): string => {
   const message = error instanceof Error ? error.message : String(error)

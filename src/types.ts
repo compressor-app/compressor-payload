@@ -65,6 +65,10 @@ export type CompressorData = {
 /** What the upload hook leaves for the hook that writes to local storage. */
 export type PendingFile = { buffer: Buffer; filename: string }
 
+/** Where the upload hook reports a problem that stops "Compress existing files". */
+export type BulkRun = { stopped: null | string }
+
+export const CONTEXT_BULK = 'compressorBulk'
 export const CONTEXT_FILES = 'compressorFiles'
 export const CONTEXT_FORCE = 'compressorForce'
 export const CONTEXT_SKIP = 'compressorSkip'

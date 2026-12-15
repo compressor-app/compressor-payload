@@ -115,6 +115,7 @@ export const CompressorOverview: React.FC = () => {
           processed: number
           remaining: number
           savedBytes: number
+          stopped: null | string
         }
 
         if (!response.ok) {
@@ -125,6 +126,12 @@ export const CompressorOverview: React.FC = () => {
         state.failed += body.failed
         state.saved += body.savedBytes
         setProgress({ ...state })
+
+        if (body.stopped) {
+          throw new Error(
+            `Stopped after ${state.done} file(s): ${body.stopped} The files that are left can be compressed later.`,
+          )
+        }
 
         if (body.remaining === 0 || body.processed + body.failed === 0 || stop.current) {
           break

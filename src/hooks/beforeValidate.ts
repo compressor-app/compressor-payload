@@ -2,12 +2,12 @@ import type { CollectionBeforeValidateHook } from 'payload'
 
 import fs from 'fs/promises'
 
-import type { CompressorData, PendingFile, ResolvedOptions } from '../types.js'
+import type { BulkRun, CompressorData, PendingFile, ResolvedOptions } from '../types.js'
 
-import { getClient, messageOf } from '../core/client.js'
+import { getClient, isAccountError, messageOf } from '../core/client.js'
 import { compress, mapLimit } from '../core/compress.js'
 import { kindOf } from '../core/kinds.js'
-import { CONTEXT_FILES, CONTEXT_FORCE, CONTEXT_SKIP } from '../types.js'
+import { CONTEXT_BULK, CONTEXT_FILES, CONTEXT_FORCE, CONTEXT_SKIP } from '../types.js'
 
 type SizeData = { filename?: null | string; filesize?: null | number; mimeType?: null | string }
 
@@ -32,6 +32,9 @@ export const beforeValidateHook =
     if (!forced && !options.onUpload) {
       return data
     }
+
+    // Only set while existing files are compressed.
+    const bulk = context[CONTEXT_BULK] as BulkRun | undefined
 
     const record = (result: CompressorData) => {
       data.compressor = {
@@ -117,6 +120,10 @@ export const beforeValidateHook =
               timeout: options.timeout,
             })
           } catch (error) {
+            if (bulk && isAccountError(error)) {
+              bulk.stopped = messageOf(error)
+            }
+
             req.payload.logger.warn(
               `Compressor: the size "${name}" of ${filename} was not compressed: ${messageOf(error)}`,
             )
@@ -160,6 +167,15 @@ export const beforeValidateHook =
     } catch (error) {
       // The upload goes on with the file as it is.
       req.payload.logger.warn(`Compressor: ${filename} was not compressed: ${messageOf(error)}`)
+
+      // Without a status the file stays "not compressed yet". This must not
+      // throw: Payload has already deleted the stored file and writes it again
+      // after this hook, so the update has to go through.
+      if (bulk && isAccountError(error)) {
+        bulk.stopped = messageOf(error)
+
+        return record({ compressedAt: null, status: null })
+      }
 
       return record({ error: messageOf(error), status: 'failed' })
     }
