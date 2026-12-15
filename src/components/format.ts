@@ -1,15 +1,19 @@
-/** 1536 → "1.5 kB". Decimal units, the way file managers show sizes. */
-export const formatBytes = (bytes: null | number | undefined): string => {
+/**
+ * 1536 → "1.5 KB". File sizes use 1024 like the rest of the admin panel, so a
+ * size here reads the same as the one Payload shows next to the file. A quota
+ * is counted in thousands, like the Compressor dashboard: pass 1000.
+ */
+export const formatBytes = (bytes: null | number | undefined, base: 1000 | 1024 = 1024): string => {
   if (bytes === null || bytes === undefined || Number.isNaN(bytes)) {
     return '-'
   }
 
-  const units = ['B', 'kB', 'MB', 'GB', 'TB']
+  const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
   let value = Math.abs(bytes)
   let unit = 0
 
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000
+  while (value >= base && unit < units.length - 1) {
+    value /= base
     unit += 1
   }
 

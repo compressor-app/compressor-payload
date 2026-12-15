@@ -175,7 +175,7 @@ export const CompressorOverview: React.FC = () => {
           label="Quota left"
           note={
             quota
-              ? `of ${formatBytes(quota.limit)}${
+              ? `of ${formatBytes(quota.limit, 1000)}${
                   quota.resets_at
                     ? `, resets ${new Date(quota.resets_at * 1000).toLocaleDateString()}`
                     : ''
@@ -184,7 +184,7 @@ export const CompressorOverview: React.FC = () => {
                 ? 'Billed by usage'
                 : undefined
           }
-          value={quota ? formatBytes(quota.remaining) : '-'}
+          value={quota ? formatBytes(quota.remaining, 1000) : '-'}
         />
         <Stat
           label="API key"
