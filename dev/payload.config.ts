@@ -50,6 +50,14 @@ export default buildConfig({
         staticDir: path.resolve(dirname, test ? 'media-test-documents' : 'media-documents'),
       },
     },
+    {
+      slug: 'converted',
+      fields: [],
+      upload: {
+        formatOptions: { format: 'webp', options: { quality: 90 } },
+        staticDir: path.resolve(dirname, test ? 'media-test-converted' : 'media-converted'),
+      },
+    },
     // Two collections on a storage adapter: its plugin runs before the
     // compressor plugin for the first, and after it for the second.
     ...['remote-before', 'remote-after'].map((slug) => ({
@@ -72,7 +80,7 @@ export default buildConfig({
   plugins: [
     cloudStoragePlugin({ collections: { 'remote-before': { adapter: memoryStorage } } }),
     compressor({
-      collections: { media: true, 'remote-after': true, 'remote-before': true },
+      collections: { converted: true, media: true, 'remote-after': true, 'remote-before': true },
       video: false,
     }),
     cloudStoragePlugin({ collections: { 'remote-after': { adapter: memoryStorage } } }),

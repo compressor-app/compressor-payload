@@ -173,6 +173,25 @@ describe('uploads', () => {
     expect(api.calls).toHaveLength(3)
   })
 
+  test('a file Payload converts to WebP is compressed after the conversion', async () => {
+    const doc = await payload.create({
+      collection: 'converted',
+      data: {},
+      file: { name: 'convert.png', data: png, mimetype: 'image/png', size: png.length },
+    })
+
+    expect(doc.mimeType).toBe('image/webp')
+    expect(doc.filename).toMatch(/\.webp$/)
+    expect(api.calls).toHaveLength(1)
+    expect(api.calls[0]?.filename).toBe(doc.filename)
+    expect(doc.compressor?.originalSize).toBe(api.calls[0]?.size)
+    expect(doc.filesize).toBe(Math.floor(api.calls[0].size / 2))
+
+    const stored = await fs.stat(path.resolve(dirname, 'media-test-converted', doc.filename))
+
+    expect(stored.size).toBe(doc.filesize)
+  })
+
   test('collections that were not chosen get no fields and no hook', async () => {
     const doc = await payload.create({
       collection: 'documents',
@@ -293,7 +312,7 @@ describe('endpoints', () => {
     expect(body.account.key.name).toBe('test')
     const media = body.collections.find((item: { slug: string }) => item.slug === 'media')
 
-    expect(body.collections).toHaveLength(3)
+    expect(body.collections).toHaveLength(4)
     expect(media).toMatchObject({ pending: 0, total: 4 })
     expect(media.counts.compressed).toBe(4)
     expect(media.savedBytes).toBeGreaterThan(0)
