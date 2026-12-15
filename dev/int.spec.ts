@@ -8,6 +8,7 @@ import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { compress } from '../src/core/compress.js'
 import { bucket } from './helpers/memoryStorage.js'
 
 const api = vi.hoisted(() => ({
@@ -190,6 +191,29 @@ describe('uploads', () => {
     const stored = await fs.stat(path.resolve(dirname, 'media-test-converted', doc.filename))
 
     expect(stored.size).toBe(doc.filesize)
+  })
+
+  test('the timeout covers the whole call, with its retries', async () => {
+    let signal: AbortSignal | undefined
+    const client = {
+      upload: (_buffer: Buffer, _options: unknown, request: { signal: AbortSignal }) => {
+        signal = request.signal
+
+        return new Promise(() => {})
+      },
+    } as unknown as Parameters<typeof compress>[0]['client']
+
+    await expect(
+      compress({
+        buffer: png,
+        client,
+        filename: 'slow.png',
+        kind: 'image',
+        level: 'high',
+        timeout: 50,
+      }),
+    ).rejects.toThrow('longer than 0.05 seconds')
+    expect(signal?.aborted).toBe(true)
   })
 
   test('collections that were not chosen get no fields and no hook', async () => {

@@ -20,21 +20,52 @@ export type CompressResult = {
 }
 
 /**
+ * Runs `task` and fails when it is not done in `ms`. The SDK applies its own
+ * timeout to every attempt, so with retries a call could take several times as long.
+ */
+const withDeadline = async <T>(
+  ms: number,
+  task: (signal: AbortSignal) => Promise<T>,
+): Promise<T> => {
+  const controller = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(`The compression took longer than ${ms / 1000} seconds.`)
+
+      reject(error)
+      controller.abort(error)
+    }, ms)
+  })
+
+  try {
+    return await Promise.race([task(controller.signal), deadline])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
  * Sends one file to the API and returns the result. The format is never
  * changed, because Payload has already decided the name of the file.
  */
-export const compress = async ({
+export const compress = ({ timeout, ...args }: CompressArgs): Promise<CompressResult> =>
+  withDeadline(timeout, (signal) => run({ ...args, signal, timeout }))
+
+const run = async ({
   buffer,
   client,
   filename,
   kind,
   level,
+  signal,
   timeout,
-}: CompressArgs): Promise<CompressResult> => {
+}: { signal: AbortSignal } & CompressArgs): Promise<CompressResult> => {
   const job = await client.upload(
     buffer,
     { [kind]: { compression: level } },
-    { filename, timeout },
+    { filename, signal, timeout },
   )
 
   const unchanged: CompressResult = {
