@@ -4,6 +4,8 @@
 
 > **Try Compressor free.** Every account starts with 200 MB of compression and full API access. No credit card needed. [Create a free account](https://app.compressor.app/signup?utm_source=github&utm_medium=readme&utm_campaign=compressor-payload)
 
+[![Watch the 32-second video: Compressor for Payload](https://compressor.app/assets/images/videos/payload-play.jpg)](https://compressor.app/videos/payload)
+
 The official [Payload](https://payloadcms.com) plugin for the [Compressor API](https://compressor.app/docs/api/getting-started).
 Files are compressed when they are uploaded to a collection: the file itself and every image size Payload generates from it. Images, PDF documents, audio and video, on local disk and with storage adapters.
 
